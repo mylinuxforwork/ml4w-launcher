@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+#
+# Start the ML4W Launcher, send it an IPC call or use it as a dmenu
+#
+
+set -euo pipefail
+
+# The launcher lives one level above this script. Resolve the symlink in
+# ~/.local/bin so the script also works from any other clone.
+LAUNCHER_DIR="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
+
+IPC_FUNCTIONS=(
+    toggle open close
+    reload edit
+)
+
+usage() {
+    cat <<USAGE
+Usage: ml4w-launcher [command]
+
+Commands:
+  start             Start the launcher (default, does nothing if it is already running)
+  stop              Stop the launcher
+  restart           Stop and start the launcher
+  toggle            Show or hide the launcher
+  open              Show the launcher
+  close             Hide the launcher
+  dmenu [options]   Show the lines from stdin as a menu and print the selected one
+  reload            Re-read config.json and apply it
+  edit              Open config.json in the configured editor
+  help              Show this help
+
+Options for dmenu:
+  -p, --prompt <text>   Text shown in the empty search field
+  -l, --lines <number>  Maximum number of visible rows
+      --index           Print the index of the line (from 0) instead of the line
+      --custom          Also accept typed text that is not in the list
+                        (CTRL + Return prefers it over a matching line)
+
+dmenu exits with 1 when nothing was selected. toggle, open and dmenu start the
+launcher if it is not running.
+USAGE
+}
+
+die() {
+    echo ":: ERROR: $*" >&2
+    exit 1
+}
+
+# Every qs call reads /dev/null, so none of them takes the menu lines from stdin.
+ipc() {
+    qs -p "$LAUNCHER_DIR" ipc call launcher "$@" </dev/null
+}
+
+# Make sure the launcher runs and answers.
+ensure_running() {
+    ipc_ready && return 0
+    (cd "$HOME" && setsid -f qs -n -p "$LAUNCHER_DIR" </dev/null >/dev/null 2>&1)
+    for _ in {1..100}; do
+        sleep 0.05
+        ipc_ready && return 0
+    done
+    die "The launcher did not start. Run '$0 start' in a terminal to see why."
+}
+
+ipc_ready() {
+    qs -p "$LAUNCHER_DIR" ipc show </dev/null 2>/dev/null | grep -q "^target launcher"
+}
+
+dmenu() {
+    local prompt="" lines=0 index=0 custom=false
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -p | --prompt) [ $# -ge 2 ] || die "$1 needs a value"; prompt="$2"; shift 2 ;;
+            -l | --lines)
+                [[ "${2:-}" =~ ^[0-9]+$ ]] || die "$1 needs a number"
+                lines="$2"; shift 2 ;;
+            --index) index=1; shift ;;
+            --custom) custom=true; shift ;;
+            *) die "Unknown dmenu option: $1" ;;
+        esac
+    done
+    [ -t 0 ] && die "dmenu reads the menu lines from stdin, e.g. printf 'a\nb\n' | ml4w-launcher dmenu"
+
+    # The menu is shown by the running launcher. It reads the lines from this
+    # folder and writes its answer into the FIFO: i<index>, t<text> or c.
+    dir="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ml4w-launcher.XXXXXX")"
+    shown=0
+    # shellcheck disable=SC2329 # called by the trap
+    cleanup() {
+        # Interrupted while the menu is open: close it.
+        [ "$shown" = 1 ] && ipc cancel "$dir" >/dev/null 2>&1
+        rm -rf "$dir"
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT TERM HUP
+
+    cat >"$dir/input"
+    printf '%s\n' "$prompt" >"$dir/prompt"
+    mkfifo "$dir/output"
+    # Opened read-write, so neither side blocks on opening it
+    exec 3<>"$dir/output"
+
+    ensure_running
+    local pid answer
+    pid="$(ipc dmenu "$dir" "$lines" "$custom")"
+    [[ "$pid" =~ ^[0-9]+$ ]] || die "The launcher did not accept the menu."
+    shown=1
+    # Wake up once a second to notice a launcher that was stopped meanwhile.
+    until IFS= read -r -t 1 answer <&3; do
+        kill -0 "$pid" 2>/dev/null || { shown=0; die "The launcher was stopped."; }
+    done
+    shown=0
+
+    case "$answer" in
+        i*)
+            if [ "$index" = 1 ]; then
+                echo "${answer#i}"
+            else
+                sed -n "$((${answer#i} + 1)){p;q}" "$dir/input"
+            fi
+            ;;
+        t*)
+            # Typed text has no index
+            if [ "$index" = 1 ]; then echo "-1"; else printf '%s\n' "${answer#t}"; fi
+            ;;
+        *) exit 1 ;;
+    esac
+}
+
+command -v qs >/dev/null 2>&1 || die "quickshell (qs) is required but not installed."
+
+command="${1:-start}"
+
+case "$command" in
+    start)
+        exec qs -n -p "$LAUNCHER_DIR"
+        ;;
+    stop)
+        qs kill -p "$LAUNCHER_DIR"
+        ;;
+    restart)
+        qs kill -p "$LAUNCHER_DIR" >/dev/null 2>&1 || true
+        exec qs -n -p "$LAUNCHER_DIR"
+        ;;
+    dmenu)
+        shift
+        dmenu "$@"
+        ;;
+    help | -h | --help)
+        usage
+        ;;
+    *)
+        for fn in "${IPC_FUNCTIONS[@]}"; do
+            if [ "$command" = "$fn" ]; then
+                case "$command" in toggle | open) ensure_running ;; esac
+                ipc "$command"
+                exit
+            fi
+        done
+        echo ":: ERROR: Unknown command: $command" >&2
+        usage >&2
+        exit 1
+        ;;
+esac

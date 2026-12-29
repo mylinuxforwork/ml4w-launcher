@@ -1,0 +1,74 @@
+/*
+Default configuration file for the ML4W Launcher.
+
+This file documents the built-in defaults (kept in sync with defaultSettings in
+LauncherSettings.qml). The launcher itself reads a single file:
+
+  ~/.config/ml4w-launcher/config.json
+
+It is created empty on first start and merged over the built-in defaults below,
+so it only needs to carry the values you want to change. The file is watched:
+changes apply when it is saved. The launcher writes the pinned app list back
+into it.
+
+launcher.rows is the number of visible rows in the app list. In dmenu mode it is
+the maximum; -l overrides it for a single call.
+
+launcher.terminalCommand starts apps that run in a terminal (e.g. htop). It is
+called as `<command> -e <program> <arguments>`. When it is empty, the terminal
+set in ML4W OS, $TERMINAL, xdg-terminal-exec and a list of common terminals are
+tried in this order.
+
+launcher.editorCommand opens config.json when `ml4w-launcher edit` is called.
+The file path is appended as the last argument. When it is empty or its program
+cannot be found, xdg-open is used instead.
+
+pinned.show hides the row of pinned apps when set to false.
+
+theme.colorsFile is the JSON file of Material color roles the launcher takes its
+colors from (matugen's templates/colors.json format). It is watched, so the
+launcher recolors whenever the file changes.
+
+theme.opacityFile, theme.transparentBorderFile and theme.blurFile are written by
+the ML4W sidebar and shared with the rest of the ML4W shell. Missing files are
+ignored; set an option to "" to never read it. See README.md for their format.
+*/
+{
+    "launcher": {
+        "width": 640,
+        "rows": 8,
+        "iconSize": 28,
+        "placeholder": "Search applications",
+        "terminalCommand": "",
+        "editorCommand": "~/.config/ml4w/settings/editor.sh"
+    },
+    "pinned": {
+        "show": true,
+        "iconSize": 40
+    },
+    "card": {
+        "radius": 16,
+        "padding": 16,
+        "animationDuration": 150
+    },
+    "border": {
+        "width": 2,
+        "colorTop": "",
+        "colorBottom": ""
+    },
+    "opacity": {
+        "normal": 0.9
+    },
+    "theme": {
+        "colorsFile": "~/.config/ml4w-launcher/colors.json",
+        "opacityFile": "~/.config/ml4w/settings/quickshell-opacity",
+        "transparentBorderFile": "~/.config/ml4w/settings/quickshell-transparent-border",
+        "blurFile": "~/.config/ml4w/settings/quickshell-blur"
+    },
+    "apps": {
+        "pinned": [
+            "firefox",
+            "kitty"
+        ]
+    }
+}
